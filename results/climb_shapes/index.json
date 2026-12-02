@@ -1,0 +1,50 @@
+[
+ {
+  "label": "climb-512",
+  "rc": 0
+ },
+ {
+  "label": "climb-1024",
+  "rc": 0
+ },
+ {
+  "label": "climb-1536",
+  "rc": 0
+ },
+ {
+  "label": "climb-2048",
+  "rc": 0
+ },
+ {
+  "label": "climb-64x8192x8192",
+  "rc": 0
+ },
+ {
+  "label": "climb-128x4096x4096",
+  "rc": 0
+ },
+ {
+  "label": "climb-256x8192x4096",
+  "rc": 0
+ },
+ {
+  "label": "climb-512x14336x4096",
+  "rc": 0
+ },
+ {
+  "label": "climb-4096x256x8192",
+  "rc": 0
+ },
+ {
+  "label": "climb-4096x4096x256",
+  "rc": 0
+ },
+ {
+  "label": "climb-4096",
+  "rc": 0
+ },
+ {
+  "label": "climb-8192",
+  "rc": 0
+ }
+]

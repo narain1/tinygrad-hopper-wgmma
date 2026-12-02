@@ -48,7 +48,7 @@ def _sh(cmd: str) -> str:
   return (r.stdout + r.stderr).strip()
 
 
-@app.function(image=image, gpu="H200", timeout=3600)
+@app.function(image=image, gpu=["H200", "H100"], timeout=3600)
 def smoke() -> tuple[int, str]:
   env, text, rc = {**os.environ, **REMOTE_ENV}, "", 0
   for script in ("smoke.py", "times_two.py"):
@@ -57,7 +57,7 @@ def smoke() -> tuple[int, str]:
   return rc, text
 
 
-@app.function(image=image, gpu="H200", timeout=3600)
+@app.function(image=image, gpu=["H200", "H100"], timeout=3600)
 def measure(jobs: list[dict]) -> dict:
   """Each job is {label, kind: 'tinygrad'|'fastcu', ...}. Returns the environment and the raw ncu output per job."""
   env_info = "\n".join([
@@ -78,12 +78,33 @@ def measure(jobs: list[dict]) -> dict:
   return {"env": env_info, "jobs": out}
 
 
+@app.function(image=image, gpu=["H200", "H100"], timeout=1800)
+def dump(shape: str, names: str) -> dict:
+  r = subprocess.run([sys.executable, "/work/scripts/dump_kernels.py", "/tmp/dump", shape, names], cwd="/work",
+                     env={**os.environ, **REMOTE_ENV}, text=True, capture_output=True, check=False)
+  files = {p.name: p.read_text() for p in Path("/tmp/dump").glob("*") if p.suffix in (".cu", ".ptx", ".sass", ".json")}
+  return {"rc": r.returncode, "log": r.stdout + r.stderr[-3000:], "files": files}
+
+
+@app.function(image=image, gpu=["H200", "H100"], timeout=1800)
+def viz(shape: str, names: str) -> dict:
+  import base64, glob, tempfile
+  tmp = tempfile.mkdtemp()
+  r = subprocess.run([sys.executable, "/work/scripts/viz_profile.py", shape, names], cwd="/work", text=True, capture_output=True,
+                     check=False, env={**os.environ, **REMOTE_ENV, "VIZ": "1", "TMPDIR": tmp, "XDG_CACHE_HOME": tmp})
+  files = {os.path.basename(p): base64.b64encode(open(p, "rb").read()).decode() for p in glob.glob(f"{tmp}/**/*.pkl*", recursive=True)}
+  return {"rc": r.returncode, "log": r.stdout + r.stderr[-3000:], "files": files, "gpu": _sh("nvidia-smi -L")}
+
+
 # ---- local side ----------------------------------------------------------------------------------------------------
 SHAPES = ["512", "1024", "1536", "2048", "3072", "4096", "6144", "8192",
           "4096x8192x4096", "4096x11008x4096", "1024x16384x4096", "8192x8192x1024"]   # M x N x K
 ALL_LADDER = "tma_ring,gated_ws,role_split,role_split_regs,tma_store,hilbert,cluster,cluster_hilbert"
 SWEEP_CONFIGS = "role_split,tma_store,hilbert,tma_store_n192,hilbert_n192"
 FASTCU_KERNELS = [4, 5, 7, 8, 10, 11, 12]
+CLIMB_SHAPES = ["512", "1024", "1536", "2048",                                     # small square
+                "64x8192x8192", "128x4096x4096", "256x8192x4096", "512x14336x4096",  # skinny M (decode / small batch)
+                "4096x256x8192", "4096x4096x256", "4096", "8192"]                 # skinny N, skinny K, the two big ones
 
 
 def _jobs(action: str) -> list[dict]:
@@ -95,6 +116,16 @@ def _jobs(action: str) -> list[dict]:
     return jobs + [tg("stock-4096", "4096", "", "^r_", ["--stock"])]
   if action == "shapes":
     return [tg(f"shape-{s}", s, SWEEP_CONFIGS, "hopper|nvjet|sm90", ["--torch", "--check"]) for s in SHAPES]
+  if action == "climb":
+    cfgs = os.environ.get("CLIMB_CONFIGS", "hilbert,cand")
+    return [tg(f"climb-{n}", n, cfgs, "hopper|nvjet|sm90", ["--torch", "--check"]) for n in ("4096", "8192")]
+  if action == "climb_shapes":
+    cfgs = os.environ.get("CLIMB_CONFIGS", "hilbert,auto")
+    shapes = os.environ.get("CLIMB_SHAPES", ",".join(CLIMB_SHAPES)).split(",")
+    return [tg(f"climb-{s}", s, cfgs, "hopper|nvjet|sm90|gemm|gemv|cutlass|ampere", ["--torch", "--check"]) for s in shapes]
+  if action == "worklog":
+    names = "w0_hilbert,w1_csn128,w2_stages4,w3a_ku4_s3,w3_ku4,w4_peel,w5_prodnest"
+    return [tg(f"climb-{n}", n, names, "hopper|nvjet|sm90", ["--torch", "--check"]) for n in ("4096", "8192")]
   if action == "sm132":
     return [tg("sm132-4096", "4096", "tma_store,tma_store_132", "hopper|nvjet|sm90", ["--torch", "--check"])]
   if action == "fastcu":
@@ -106,6 +137,19 @@ def _jobs(action: str) -> list[dict]:
 
 @app.local_entrypoint()
 def main(action: str = "smoke"):
+  if action.startswith("viz:"):
+    import base64
+    _, shape, names = action.split(":")
+    res = viz.remote(shape, names)
+    out = Path("results") / f"viz-{shape}"; out.mkdir(parents=True, exist_ok=True)
+    for name, b64 in res["files"].items(): (out / name).write_bytes(base64.b64decode(b64))
+    print(res["gpu"], res["log"][-1500:], sorted(res["files"])); sys.exit(res["rc"])
+  if action.startswith("dump:"):
+    _, shape, names = action.split(":")
+    res = dump.remote(shape, names)
+    out = Path("results") / f"dump-{shape}"; out.mkdir(parents=True, exist_ok=True)
+    for name, text in res["files"].items(): (out / name).write_text(text)
+    print(res["log"]); sys.exit(res["rc"])
   if action == "smoke":
     rc, text = smoke.remote()
     print(text)
@@ -113,7 +157,7 @@ def main(action: str = "smoke"):
   jobs = _jobs(action)
   # one container per job for the sweeps (each job carries its own cuBLAS reference, so cross-instance noise cancels in the ratios);
   # the ladder stays in one container so its rows are directly comparable
-  runs = [measure.remote(jobs)] if action == "ladder" else list(measure.map([[j] for j in jobs]))
+  runs = [measure.remote(jobs)] if action in ("ladder", "climb", "climb_shapes", "worklog") else list(measure.map([[j] for j in jobs]))
   result = {"env": "\n--\n".join(dict.fromkeys(r["env"] for r in runs)), "jobs": [j for r in runs for j in r["jobs"]]}
   out = Path("results") / action
   out.mkdir(parents=True, exist_ok=True)

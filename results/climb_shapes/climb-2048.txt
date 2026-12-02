@@ -1,0 +1,28 @@
+==WARNING== Note: Running with uncontrolled GPU caches. Profiling results may be inconsistent.
+==WARNING== Note: Running with unmodified GPU clocks. If not controlled otherwise, profiling results may be inconsistent.
+==PROF== Connected to process 227 (/usr/local/bin/python3)
+CHECK hilbert rel=0.00000 max|ref|=245.0 ok
+KERNEL hilbert hopper_2048_ws_c2_s3_n256_sm128_g16x8_tmast_hil
+CHECK auto rel=0.00000 max|ref|=245.0 ok
+KERNEL auto hopper_2048_ws_c2_s4_n256_sm128_g16x8_tmast_csn128_hil_ku4_pk0_pn
+KERNEL cublas torch
+==PROF== Disconnected from process 227
+"ID","Process ID","Process Name","Host Name","Kernel Name","Context","Stream","Block Size","Grid Size","Device","CC","Section Name","Metric Name","Metric Unit","Metric Value"
+"0","227","python3","127.0.0.1","nvjet_tst_256x128_64x4_1x2_h_bz_coopA_NNT","1","7","(384, 1, 1)","(2, 64, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","25504"
+"1","227","python3","127.0.0.1","hopper_2048_ws_c2_s3_n256_sm128_g16x8_tmast_hil","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","26016"
+"2","227","python3","127.0.0.1","hopper_2048_ws_c2_s3_n256_sm128_g16x8_tmast_hil","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","26176"
+"3","227","python3","127.0.0.1","hopper_2048_ws_c2_s3_n256_sm128_g16x8_tmast_hil","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","25344"
+"4","227","python3","127.0.0.1","hopper_2048_ws_c2_s3_n256_sm128_g16x8_tmast_hil","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","25248"
+"5","227","python3","127.0.0.1","hopper_2048_ws_c2_s3_n256_sm128_g16x8_tmast_hil","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","25216"
+"6","227","python3","127.0.0.1","hopper_2048_ws_c2_s3_n256_sm128_g16x8_tmast_hil","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","25152"
+"7","227","python3","127.0.0.1","hopper_2048_ws_c2_s4_n256_sm128_g16x8_tmast_csn128_hil_ku4_pk0_pn","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","24992"
+"8","227","python3","127.0.0.1","hopper_2048_ws_c2_s4_n256_sm128_g16x8_tmast_csn128_hil_ku4_pk0_pn","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","25312"
+"9","227","python3","127.0.0.1","hopper_2048_ws_c2_s4_n256_sm128_g16x8_tmast_csn128_hil_ku4_pk0_pn","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","24768"
+"10","227","python3","127.0.0.1","hopper_2048_ws_c2_s4_n256_sm128_g16x8_tmast_csn128_hil_ku4_pk0_pn","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","24704"
+"11","227","python3","127.0.0.1","hopper_2048_ws_c2_s4_n256_sm128_g16x8_tmast_csn128_hil_ku4_pk0_pn","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","24640"
+"12","227","python3","127.0.0.1","hopper_2048_ws_c2_s4_n256_sm128_g16x8_tmast_csn128_hil_ku4_pk0_pn","1","13","(384, 1, 1)","(128, 1, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","24672"
+"13","227","python3","127.0.0.1","nvjet_tst_256x128_64x4_1x2_h_bz_coopA_NNT","1","7","(384, 1, 1)","(2, 64, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","25856"
+"14","227","python3","127.0.0.1","nvjet_tst_256x128_64x4_1x2_h_bz_coopA_NNT","1","7","(384, 1, 1)","(2, 64, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","24320"
+"15","227","python3","127.0.0.1","nvjet_tst_256x128_64x4_1x2_h_bz_coopA_NNT","1","7","(384, 1, 1)","(2, 64, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","24352"
+"16","227","python3","127.0.0.1","nvjet_tst_256x128_64x4_1x2_h_bz_coopA_NNT","1","7","(384, 1, 1)","(2, 64, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","24352"
+"17","227","python3","127.0.0.1","nvjet_tst_256x128_64x4_1x2_h_bz_coopA_NNT","1","7","(384, 1, 1)","(2, 64, 1)","0","9.0","Command line profiler metrics","gpu__time_duration.sum","ns","24352"

@@ -13,7 +13,7 @@ install_runtime_hooks()   # before any CUDA work: the launch hook must be in pla
 from tinygrad import Device, Tensor, dtypes  # noqa: E402
 
 from hopper_wgmma import WSCfg  # noqa: E402
-from hopper_wgmma.ladder import LADDER, build  # noqa: E402
+from hopper_wgmma.ladder import EXTRA, LADDER, build  # noqa: E402
 
 # (label, config, (M, N, K)). 512^3 has 8 tiles of 128x256, so every schedule (hilbert, cluster) is valid.
 CASES = [(name, cfg, (512, 512, 512)) for name, cfg in LADDER.items()] + [
@@ -22,8 +22,14 @@ CASES = [(name, cfg, (512, 512, 512)) for name, cfg in LADDER.items()] + [
   ("bn192", WSCfg(BN=192, tma_store=True), (256, 768, 256)),
   ("group_m_1d", WSCfg(group_m=3), (768, 512, 256)),   # 6 row tiles, not divisible by 3 supertiles: 1D GROUP_M order
   ("one_consumer", WSCfg(consumers=1), (512, 512, 512)),
+  ("cand", EXTRA["cand"], (512, 512, 512)),
+  ("cand_rectangular", EXTRA["cand"], (1024, 2048, 768)),
+  ("cand_4096", EXTRA["cand"], (4096, 4096, 4096)),   # 512 tiles: every CTA runs 4 tiles
+  ("cand_short_k", EXTRA["cand"], (512, 512, 256)),   # NK == k_unroll with peel_k0
+  ("bn192_s5", WSCfg(BN=192, stages=5, tma_store=True, c_stage_n=64, k_unroll=4, peel_k0=True, prod_nested=True), (256, 768, 512)),
+  ("bn64_c1_s8", WSCfg(BN=64, stages=8, consumers=1, tma_store=True, k_unroll=4, peel_k0=True, prod_nested=True), (64, 512, 512)),
 ]
-REPS = 3
+REPS = 10
 TOL = 2e-2
 
 

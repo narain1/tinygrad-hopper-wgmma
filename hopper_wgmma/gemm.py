@@ -89,26 +89,47 @@ def tma_load_multicast(dst: UOp, tmap: UOp, bar: UOp, row: UOp, kcol: UOp, mask:
                  ' "r"((int)({4})/64), "h"((unsigned short)%d) : "memory");' % (_sa(0), _sa(2), mask), dst, tmap, bar, row, kcol, gate=gate)
 
 
-def epilogue_tma_store(sC: UOp, acc: UOp, tmapC: UOp, row: UOp, col: UOp, ci: UOp, tid: UOp, BN: int) -> UOp:
-  """registers -> bf16 -> stmatrix into a 128B-swizzled SMEM tile -> one TMA bulk store per consumer warpgroup.
-  Named barrier ci+1 syncs only this warpgroup. The store stays async: the next tile only waits for the TMA engine to
-  finish *reading* sC (wait_group.read) before overwriting it."""
+def epilogue_tma_store(sC: UOp, acc: UOp, tmapC: UOp, row: UOp, col: UOp, ci: UOp, tid: UOp, BN: int, stage_n: int = 0) -> UOp:
+  """registers -> bf16 -> stmatrix into a 128B-swizzled SMEM tile -> one TMA bulk store per consumer warpgroup (or
+  BN // stage_n stores when stage_n < BN). Named barrier ci+1 syncs only this warpgroup. The store stays async: the next
+  tile only waits for the TMA engine to finish *reading* sC (wait_group.read) before overwriting it."""
+  sn = stage_n if stage_n > 0 else BN
+  n_chunks, w_per_chunk = BN // sn, sn // 16
+  if n_chunks == 1:
+    return _custom(
+      'float* d={1}; unsigned base=(unsigned)__cvta_generic_to_shared({0}); int tid=(int)({6}), lane=tid%%32, warp=tid/32, bar=(int)({5})+1;'
+      ' if(tid==0) asm volatile("cp.async.bulk.wait_group.read 0;" ::: "memory");'
+      ' asm volatile("bar.sync %%0, 128;" :: "r"(bar) : "memory");'
+      ' int mi=lane/8, r=warp*16+(mi&1)*8+(lane&7);'
+      ' _Pragma("unroll") for(int w=0; w<%d; w++){{ int c=w*16+(mi>>1)*8;'
+      ' unsigned addr=base+(c/64)*8192+r*128+((((c%%64)/8)^(r&7))<<4);'
+      ' __nv_bfloat162 v0=__floats2bfloat162_rn(d[w*8+0],d[w*8+1]), v1=__floats2bfloat162_rn(d[w*8+2],d[w*8+3]),'
+      ' v2=__floats2bfloat162_rn(d[w*8+4],d[w*8+5]), v3=__floats2bfloat162_rn(d[w*8+6],d[w*8+7]);'
+      ' asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%%0], {{%%1, %%2, %%3, %%4}};" :: "r"(addr),'
+      ' "r"(*(unsigned*)&v0), "r"(*(unsigned*)&v1), "r"(*(unsigned*)&v2), "r"(*(unsigned*)&v3) : "memory"); }}'
+      ' asm volatile("fence.proxy.async.shared::cta;" ::: "memory");'
+      ' asm volatile("bar.sync %%0, 128;" :: "r"(bar) : "memory");'
+      ' if(tid==0){{ asm volatile("cp.async.bulk.tensor.3d.global.shared::cta.bulk_group [%%0, {{0, %%2, %%3}}], [%%1];"'
+      ' :: "l"((unsigned long)({2})), "r"(base), "r"((int)({3})), "r"((int)({4})/64) : "memory");'
+      ' asm volatile("cp.async.bulk.commit_group;" ::: "memory"); }}' % w_per_chunk,
+      sC, acc, tmapC, row, col, ci, tid)
   return _custom(
     'float* d={1}; unsigned base=(unsigned)__cvta_generic_to_shared({0}); int tid=(int)({6}), lane=tid%%32, warp=tid/32, bar=(int)({5})+1;'
+    ' int mi=lane/8, r=warp*16+(mi&1)*8+(lane&7);'
+    ' _Pragma("unroll") for(int ch=0; ch<%d; ch++){{'
     ' if(tid==0) asm volatile("cp.async.bulk.wait_group.read 0;" ::: "memory");'
     ' asm volatile("bar.sync %%0, 128;" :: "r"(bar) : "memory");'
-    ' int mi=lane/8, r=warp*16+(mi&1)*8+(lane&7);'
-    ' _Pragma("unroll") for(int w=0; w<%d; w++){{ int c=w*16+(mi>>1)*8;'
+    ' _Pragma("unroll") for(int w=0; w<%d; w++){{ int c=w*16+(mi>>1)*8, dw=(ch*%d+w)*8;'
     ' unsigned addr=base+(c/64)*8192+r*128+((((c%%64)/8)^(r&7))<<4);'
-    ' __nv_bfloat162 v0=__floats2bfloat162_rn(d[w*8+0],d[w*8+1]), v1=__floats2bfloat162_rn(d[w*8+2],d[w*8+3]),'
-    ' v2=__floats2bfloat162_rn(d[w*8+4],d[w*8+5]), v3=__floats2bfloat162_rn(d[w*8+6],d[w*8+7]);'
+    ' __nv_bfloat162 v0=__floats2bfloat162_rn(d[dw+0],d[dw+1]), v1=__floats2bfloat162_rn(d[dw+2],d[dw+3]),'
+    ' v2=__floats2bfloat162_rn(d[dw+4],d[dw+5]), v3=__floats2bfloat162_rn(d[dw+6],d[dw+7]);'
     ' asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%%0], {{%%1, %%2, %%3, %%4}};" :: "r"(addr),'
     ' "r"(*(unsigned*)&v0), "r"(*(unsigned*)&v1), "r"(*(unsigned*)&v2), "r"(*(unsigned*)&v3) : "memory"); }}'
     ' asm volatile("fence.proxy.async.shared::cta;" ::: "memory");'
     ' asm volatile("bar.sync %%0, 128;" :: "r"(bar) : "memory");'
     ' if(tid==0){{ asm volatile("cp.async.bulk.tensor.3d.global.shared::cta.bulk_group [%%0, {{0, %%2, %%3}}], [%%1];"'
-    ' :: "l"((unsigned long)({2})), "r"(base), "r"((int)({3})), "r"((int)({4})/64) : "memory");'
-    ' asm volatile("cp.async.bulk.commit_group;" ::: "memory"); }}' % (BN // 16),
+    ' :: "l"((unsigned long)({2})), "r"(base), "r"((int)({3})), "r"((int)({4})/64+ch*%d) : "memory");'
+    ' asm volatile("cp.async.bulk.commit_group;" ::: "memory"); }} }}' % (n_chunks, w_per_chunk, w_per_chunk, sn // 64),
     sC, acc, tmapC, row, col, ci, tid)
 
 
@@ -251,11 +272,19 @@ class WSCfg:
   regs: tuple[int, int] | None = None   # EXPERIMENTAL setmaxnreg (producer, consumer); no measurable effect, see README
   cluster: int = 1             # 2: a CTA pair shares one multicast B tile
   hilbert: bool = False        # Hilbert tile order from a host-built table
+  c_stage_n: int = 0           # TMA store staging width in N (0 = full BN; e.g. 64 frees SMEM for more pipeline stages)
+  k_unroll: int = 1            # unroll factor for consumer K loop (must divide NK)
+  peel_k0: bool = False        # peel first k_unroll steps so scale_d is static 0 then static 1
+  prod_nested: bool = False    # nested (tile, k) producer loop so tile_rc is hoisted out of K loop
 
   def __post_init__(self):
     if self.BK != 64: raise ValueError("BK must be 64 (one 128-byte swizzle atom)")
     if self.BN <= 0 or self.BN % 16 or self.BN > 256: raise ValueError("BN must be a multiple of 16 in (0, 256]")
     if self.tma_store and self.BN % 64: raise ValueError("tma_store needs BN to be a multiple of 64")
+    if self.c_stage_n:
+      if not self.tma_store: raise ValueError("c_stage_n requires tma_store=True")
+      if self.c_stage_n % 64 or self.BN % self.c_stage_n: raise ValueError("c_stage_n must be a multiple of 64 dividing BN")
+    if self.k_unroll < 1: raise ValueError("k_unroll must be positive")
     if self.stages < 2: raise ValueError("stages must be at least 2")
     if self.consumers not in (1, 2): raise ValueError("consumers must be 1 or 2")
     if self.cluster not in (1, 2): raise ValueError("cluster must be 1 or 2")
@@ -276,12 +305,14 @@ class WSCfg:
   @property
   def b_elems(self): return self.BN * self.BK
   @property
-  def c_elems(self): return self.BM * self.BN if self.tma_store else 0
+  def c_elems(self): return self.BM * (self.c_stage_n or self.BN) if self.tma_store else 0
   @property
   def smem_bytes(self): return ((self.a_elems + self.b_elems) * self.stages + self.c_elems) * 2 + Ring.BYTES_PER_STAGE * self.stages
   @property
   def name(self): return (f"ws_c{self.consumers}_s{self.stages}_n{self.BN}_sm{self.num_sm}_g{self.group_m}x{self.group_n}"
-                          f"{'_tmast' if self.tma_store else ''}{'_hil' if self.hilbert else ''}"
+                          f"{'_tmast' if self.tma_store else ''}{f'_csn{self.c_stage_n}' if self.c_stage_n else ''}"
+                          f"{'_hil' if self.hilbert else ''}{f'_ku{self.k_unroll}' if self.k_unroll > 1 else ''}"
+                          f"{'_pk0' if self.peel_k0 else ''}{'_pn' if self.prod_nested else ''}"
                           f"{f'_r{self.regs[0]}x{self.regs[1]}' if self.regs else ''}{f'_cl{self.cluster}' if self.cluster > 1 else ''}")
 
 
@@ -346,27 +377,67 @@ def build_gemm_ws(N: int, cfg: WSCfg, M: int | None = None, K: int | None = None
     z = UOp.range(cfg.nacc, 3)
     tok = acc.after(tok)[z].store(UOp.const(0.0, dtypes.float)).end(z)
 
-    # ---- producer: thread 0, one flat loop over (tile, k), runs ahead across tile boundaries ----
-    jp = UOp.range(prod0.where(ntile * NK, 0), 0, AxisType.LOOP)
-    s, ph = ring.slot(jp)
-    bm, bn = tile_rc(jp // NK); kk = jp % NK
-    e = mbar_expect_tx(ring.full(s, mbar_wait(ring.empty(s, UOp.group(tok, jp)), ph, None)), TX, None)
-    a = tma_load(sA(s, e), tAf, ring.full(s, e), bm * BM, kk * BK, None)
-    if CL == 1: prod = tma_load(sB(s, a), tBf, ring.full(s, a), bn * BN, kk * BK, None).end(jp)
-    else: prod = tma_load_multicast(sB(s, a), tBf, ring.full(s, a), bn * BN, kk * BK, (1 << CL) - 1, rank.eq(0)).end(jp)
+    # ---- producer: thread 0, runs ahead across tile boundaries ----
+    if cfg.prod_nested:
+      tp = UOp.range(prod0.where(ntile, 0), 0, AxisType.LOOP)
+      bm, bn = tile_rc(tp)
+      kp = UOp.range(NK, 4, AxisType.LOOP)
+      s, ph = ring.slot(tp * NK + kp)
+      e = mbar_expect_tx(ring.full(s, mbar_wait(ring.empty(s, UOp.group(tok, tp, kp)), ph, None)), TX, None)
+      a = tma_load(sA(s, e), tAf, ring.full(s, e), bm * BM, kp * BK, None)
+      if CL == 1: prod = tma_load(sB(s, a), tBf, ring.full(s, a), bn * BN, kp * BK, None).end(kp).end(tp)
+      else: prod = tma_load_multicast(sB(s, a), tBf, ring.full(s, a), bn * BN, kp * BK, (1 << CL) - 1, rank.eq(0)).end(kp).end(tp)
+    else:
+      jp = UOp.range(prod0.where(ntile * NK, 0), 0, AxisType.LOOP)
+      s, ph = ring.slot(jp)
+      bm, bn = tile_rc(jp // NK); kk = jp % NK
+      e = mbar_expect_tx(ring.full(s, mbar_wait(ring.empty(s, UOp.group(tok, jp)), ph, None)), TX, None)
+      a = tma_load(sA(s, e), tAf, ring.full(s, e), bm * BM, kk * BK, None)
+      if CL == 1: prod = tma_load(sB(s, a), tBf, ring.full(s, a), bn * BN, kk * BK, None).end(jp)
+      else: prod = tma_load_multicast(sB(s, a), tBf, ring.full(s, a), bn * BN, kk * BK, (1 << CL) - 1, rank.eq(0)).end(jp)
 
     # ---- consumers: tile loop, K loop inside, epilogue after the K loop ----
     ti = UOp.range(is_cons.where(ntile, 0), 1, AxisType.LOOP)
-    k = UOp.range(NK, 2, AxisType.LOOP)
-    s, ph = ring.slot(ti * NK + k)
-    wf = mbar_wait(ring.full(s, UOp.group(prod, ti, k)), ph, None)
-    mm = UOp.wgmma(smem.after(wf)[s * cfg.a_elems + ci * (64 * BK)], sB(s, wf), acc.after(prod, ti, k, wf)[0], (64, BN, BK),
-                   dtypes.bfloat16, scale_d=k.ne(0).cast(dtypes.int))
-    kl = ring.release(s, mm, tid).end(k)
+    ku = cfg.k_unroll
+    if NK % ku: raise ValueError(f"NK={NK} not divisible by k_unroll={ku}")
+    if cfg.peel_k0:
+      prev = UOp.group(prod, ti)
+      for u in range(ku):
+        s, ph = ring.slot(ti * NK + u)
+        wf = mbar_wait(ring.full(s, prev), ph, None)
+        mm = UOp.wgmma(smem.after(wf)[s * cfg.a_elems + ci * (64 * BK)], sB(s, wf), acc.after(prod, ti, wf)[0], (64, BN, BK),
+                       dtypes.bfloat16, scale_d=0 if u == 0 else 1)
+        prev = ring.release(s, mm, tid)
+      if NK // ku > 1:
+        k = UOp.range(NK // ku - 1, 2, AxisType.LOOP)
+        prev = UOp.group(prev, k)
+        for u in range(ku):
+          kk = (k + 1) * ku + u
+          s, ph = ring.slot(ti * NK + kk)
+          wf = mbar_wait(ring.full(s, prev), ph, None)
+          mm = UOp.wgmma(smem.after(wf)[s * cfg.a_elems + ci * (64 * BK)], sB(s, wf), acc.after(prod, ti, k, wf)[0], (64, BN, BK),
+                         dtypes.bfloat16, scale_d=1)
+          prev = ring.release(s, mm, tid)
+        kl = prev.end(k)
+      else:
+        kl = prev
+    else:
+      k = UOp.range(NK // ku, 2, AxisType.LOOP)
+      prev = UOp.group(prod, ti, k)
+      for u in range(ku):
+        kk = k * ku + u
+        s, ph = ring.slot(ti * NK + kk)
+        wf = mbar_wait(ring.full(s, prev), ph, None)
+        scale_d = k.ne(0).cast(dtypes.int) if u == 0 else 1
+        mm = UOp.wgmma(smem.after(wf)[s * cfg.a_elems + ci * (64 * BK)], sB(s, wf), acc.after(prod, ti, k, wf)[0], (64, BN, BK),
+                       dtypes.bfloat16, scale_d=scale_d)
+        prev = ring.release(s, mm, tid)
+      kl = prev.end(k)
     bm, bn = tile_rc(ti)
+    c_sn = cfg.c_stage_n or BN
     if cfg.tma_store:
-      st = epilogue_tma_store(smem.after(kl)[C_OFF + ci * (64 * BN)], acc.after(kl)[0], tC.flatten()[0], bm * BM + ci * 64,
-                              bn * BN, ci, tid, BN)
+      st = epilogue_tma_store(smem.after(kl)[C_OFF + ci * (64 * c_sn)], acc.after(kl)[0], tC.flatten()[0], bm * BM + ci * 64,
+                              bn * BN, ci, tid, BN, stage_n=c_sn)
       body = tma_store_drain(smem.after(st.end(ti))[0], C.flatten()[0], is_cons & tid.eq(0))
     else:
       lane, warp = tid % 32, tid // 32
@@ -383,7 +454,7 @@ def build_gemm_ws(N: int, cfg: WSCfg, M: int | None = None, K: int | None = None
     tA = make_tensor_map(A, BM, BK, M, K).realize()
     tB = make_tensor_map(BT, BN, BK, N, K).realize()
     extra = []
-    if cfg.tma_store: extra.append(make_tensor_map(Cout, 64, BN, M, N).realize())
+    if cfg.tma_store: extra.append(make_tensor_map(Cout, 64, cfg.c_stage_n or BN, M, N).realize())
     if cfg.hilbert: extra.append(Tensor(hilbert_schedule(CMT, NT, NCL), dtype=dtypes.int32).realize())
 
     def launch(_keep=(A, BT)): return Tensor.custom_kernel(Cout, tA, tB, *extra, fxn=kern)[0].realize()

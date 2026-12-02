@@ -17,7 +17,7 @@ install_runtime_hooks()
 
 from tinygrad import Device, Tensor, dtypes  # noqa: E402
 
-from hopper_wgmma.ladder import EXTRA, LADDER, SWEEP, build  # noqa: E402
+from hopper_wgmma.ladder import EXTRA, LADDER, SWEEP, WORKLOG, auto_cfg, build  # noqa: E402
 
 
 def parse_shape(text: str) -> tuple[int, int, int]:
@@ -51,8 +51,8 @@ def main() -> int:
     Device["CUDA"].synchronize()
     print(f"KERNEL stock {M}x{N}x{K}")
   for name in [n for n in args.configs.split(",") if n]:
-    cfg = {**LADDER, **SWEEP, **EXTRA}[name]
     try:
+      cfg = auto_cfg(M, N, K) if name == "auto" else {**LADDER, **SWEEP, **EXTRA, **WORKLOG}[name]
       run = build(N, cfg, M, K)
       launch = run(a, b, c)
       c.assign(Tensor.full((M, N), 12345.0, dtype=dtypes.bfloat16)).realize()   # a skipped write can't pass the check
