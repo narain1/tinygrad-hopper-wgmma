@@ -55,7 +55,7 @@ def main(root: Path, out: Path) -> None:
            ("TMA store", by["tma_store"], fastcu_us(root, 10)), ("Hilbert", by["hilbert"], fastcu_us(root, 11)),
            ("clusters", by["cluster"], fastcu_us(root, 8)), ("best", by["hilbert"], fastcu_us(root, 12))]
   fig, ax = plt.subplots(figsize=(9.5, 4.2)); w = 0.38; x = range(len(pairs))
-  b1 = ax.bar([i - w / 2 for i in x], [flops(f) for _, _, f in pairs], w, color=ORANGE, label="fast.cu (CUDA C++)")
+  b1 = ax.bar([i - w / 2 for i in x], [flops(f) for _, _, f in pairs], w, color=GREY, label="fast.cu (CUDA C++)")
   b2 = ax.bar([i + w / 2 for i in x], [flops(t) for _, t, _ in pairs], w, color=BLUE, label="this repo (tinygrad UOps)")
   for bs in (b1, b2):
     for b in bs: ax.text(b.get_x() + b.get_width() / 2, b.get_height() + 4, f"{b.get_height():.0f}", ha="center", fontsize=11)
